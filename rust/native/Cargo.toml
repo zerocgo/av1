@@ -1,0 +1,19 @@
+[package]
+name = "zerocgo-av1"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "zerocgo_av1"
+
+[dependencies]
+ravif.workspace = true
+rgb.workspace = true
+scarf.workspace = true
+
+[lints]
+workspace = true
