@@ -2,65 +2,62 @@ package av1
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	stdimage "image"
 	"image/color"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	scarf "github.com/ekesti/scarf/runtime"
 )
 
-func testLibPath(t testing.TB) string {
+func initTestLib(t testing.TB) {
 	t.Helper()
 	if p := os.Getenv("SCARF_TEST_LIB"); p != "" {
-		return p
+		SetDefaultOptions(scarf.WithPath(p))
+		if err := Init(); err != nil {
+			t.Fatalf("Init(%s): %v", p, err)
+		}
+		return
 	}
-	return filepath.Join("target", "release", scarf.PlatformLibFilename(DefaultLibName))
-}
-
-func initDefaultForTest(t testing.TB) {
-	t.Helper()
-	SetDefaultOptions(scarf.WithPath(testLibPath(t)))
 	if err := Init(); err != nil {
-		t.Fatalf("Init: %v", err)
+		if os.Getenv("SCARF_REQUIRE_EMBEDDED") != "" {
+			t.Fatalf("Init (embedded required): %v", err)
+		}
+		t.Skipf("native library unavailable (set SCARF_TEST_LIB or embed library): %v", err)
 	}
 }
 
-func assertAVIFHeader(t testing.TB, data []byte) {
-	t.Helper()
-	if len(data) < 12 {
-		t.Fatalf("AVIF output too short: %d bytes", len(data))
+func makeTestNRGBA(w, h int, transparent bool) *stdimage.NRGBA {
+	img := stdimage.NewNRGBA(stdimage.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			a := uint8(255)
+			if transparent && x >= w/2 {
+				a = 128
+			}
+			img.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(x * 8),
+				G: uint8(y * 8),
+				B: 180,
+				A: a,
+			})
+		}
 	}
-	if !bytes.Equal(data[4:8], []byte("ftyp")) {
-		t.Fatalf("AVIF header[4:8] = %q, want %q", data[4:8], "ftyp")
-	}
-	if !bytes.Equal(data[8:12], []byte("avif")) {
-		t.Fatalf("AVIF major brand[8:12] = %q, want %q", data[8:12], "avif")
-	}
+	return img
 }
 
-func TestEncodeNRGBAAndRGBA(t *testing.T) {
-	initDefaultForTest(t)
-
-	const w, h = 32, 32
-	nrgba := stdimage.NewNRGBA(stdimage.Rect(0, 0, w, h))
-	rgba := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+func makeTestRGBA(w, h int) *stdimage.RGBA {
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
 	for y := range h {
 		for x := range w {
 			a := uint8(255)
 			if x >= w/2 {
 				a = 128
 			}
-			nrgba.SetNRGBA(x, y, color.NRGBA{
-				R: uint8(x * 8),
-				G: uint8(y * 8),
-				B: 180,
-				A: a,
-			})
-			rgba.SetRGBA(x, y, color.RGBA{
+			img.SetRGBA(x, y, color.RGBA{
 				R: uint8((x * 8 * int(a)) / 255),
 				G: uint8((y * 8 * int(a)) / 255),
 				B: uint8((180 * int(a)) / 255),
@@ -68,34 +65,77 @@ func TestEncodeNRGBAAndRGBA(t *testing.T) {
 			})
 		}
 	}
+	return img
+}
 
-	opts := DefaultEncodeOptions()
-	opts.Speed = 10
-	opts.Threads = 1
-
-	avifNRGBA, err := EncodeNRGBA(nrgba, opts)
+func assertProbe(t testing.TB, data []byte, want AvifInfo) {
+	t.Helper()
+	info, err := Probe(data)
 	if err != nil {
-		t.Fatalf("EncodeNRGBA: %v", err)
+		t.Fatalf("Probe: %v", err)
 	}
-	assertAVIFHeader(t, avifNRGBA)
+	if info != want {
+		t.Fatalf("Probe = %+v, want %+v", info, want)
+	}
+}
 
-	// Verify sub-image (strided) handling works too.
-	sub := nrgba.SubImage(stdimage.Rect(4, 4, 20, 20)).(*stdimage.NRGBA)
-	avifSub, err := EncodeNRGBA(sub, opts)
+func TestEncodeBitDepthsAndProbe(t *testing.T) {
+	initTestLib(t)
+
+	const w, h = 32, 24
+	transparent := makeTestNRGBA(w, h, true)
+	opaque := makeTestNRGBA(w, h, false)
+	premul := makeTestRGBA(w, h)
+
+	// 8-bit transparent NRGBA.
+	opts8 := DefaultEncodeOptions()
+	opts8.Speed = 10
+	opts8.Threads = 1
+	opts8.BitDepth = BitDepthEight
+
+	avif8, err := EncodeNRGBA(transparent, opts8)
+	if err != nil {
+		t.Fatalf("EncodeNRGBA 8-bit: %v", err)
+	}
+	assertProbe(t, avif8, AvifInfo{Width: w, Height: h, HasAlpha: true, BitDepth: 8})
+
+	// 10-bit transparent NRGBA.
+	opts10 := opts8
+	opts10.BitDepth = BitDepthTen
+
+	avif10, err := EncodeNRGBA(transparent, opts10)
+	if err != nil {
+		t.Fatalf("EncodeNRGBA 10-bit: %v", err)
+	}
+	assertProbe(t, avif10, AvifInfo{Width: w, Height: h, HasAlpha: true, BitDepth: 10})
+
+	// Opaque NRGBA with BitDepthAuto drops the alpha channel and encodes at 10-bit.
+	optsAuto := opts8
+	optsAuto.BitDepth = BitDepthAuto
+	avifOpaque, err := EncodeNRGBA(opaque, optsAuto)
+	if err != nil {
+		t.Fatalf("EncodeNRGBA opaque: %v", err)
+	}
+	assertProbe(t, avifOpaque, AvifInfo{Width: w, Height: h, HasAlpha: false, BitDepth: 10})
+
+	// Strided sub-image handling.
+	sub := transparent.SubImage(stdimage.Rect(4, 4, 20, 20)).(*stdimage.NRGBA)
+	avifSub, err := EncodeNRGBA(sub, opts8)
 	if err != nil {
 		t.Fatalf("EncodeNRGBA sub-image: %v", err)
 	}
-	assertAVIFHeader(t, avifSub)
+	assertProbe(t, avifSub, AvifInfo{Width: 16, Height: 16, HasAlpha: true, BitDepth: 8})
 
-	avifRGBA, err := EncodeRGBA(rgba, opts)
+	// Premultiplied *image.RGBA.
+	avifRGBA, err := EncodeRGBA(premul, opts10)
 	if err != nil {
 		t.Fatalf("EncodeRGBA: %v", err)
 	}
-	assertAVIFHeader(t, avifRGBA)
+	assertProbe(t, avifRGBA, AvifInfo{Width: w, Height: h, HasAlpha: true, BitDepth: 10})
 }
 
-func TestEncodeRgbAndOwnedBytes(t *testing.T) {
-	initDefaultForTest(t)
+func TestEncodeRgbAndAsync(t *testing.T) {
+	initTestLib(t)
 
 	const w, h = 32, 32
 	rgb := make([]byte, w*h*3)
@@ -111,18 +151,79 @@ func TestEncodeRgbAndOwnedBytes(t *testing.T) {
 	opts := DefaultEncodeOptions()
 	opts.Speed = 10
 	opts.Threads = 1
-	opts.ColorModel = ColorModelRgb{}
+	opts.BitDepth = BitDepthEight
+	opts.ColorModel = ColorModelRgb
 
 	ob, err := EncodeRgb(w, h, rgb, opts)
 	if err != nil {
 		t.Fatalf("EncodeRgb: %v", err)
 	}
-	defer ob.Close()
-	assertAVIFHeader(t, ob.Bytes())
+	assertProbe(t, ob.Bytes(), AvifInfo{Width: w, Height: h, HasAlpha: false, BitDepth: 8})
+	ob.Close()
+
+	obAsync, err := EncodeRgbAsync(context.Background(), w, h, rgb, opts)
+	if err != nil {
+		t.Fatalf("EncodeRgbAsync: %v", err)
+	}
+	assertProbe(t, obAsync.Bytes(), AvifInfo{Width: w, Height: h, HasAlpha: false, BitDepth: 8})
+	obAsync.Close()
 }
 
-func TestEncodeErrors(t *testing.T) {
-	initDefaultForTest(t)
+func TestEncodeNRGBAWriterAndProbeReader(t *testing.T) {
+	initTestLib(t)
+
+	const w, h = 24, 16
+	img := makeTestNRGBA(w, h, true)
+	opts := DefaultEncodeOptions()
+	opts.Speed = 10
+	opts.Threads = 1
+	opts.BitDepth = BitDepthTen
+
+	var buf bytes.Buffer
+	if err := EncodeNRGBAWriter(&buf, img, opts); err != nil {
+		t.Fatalf("EncodeNRGBAWriter: %v", err)
+	}
+
+	info, err := ProbeReader(&buf)
+	if err != nil {
+		t.Fatalf("ProbeReader: %v", err)
+	}
+	want := AvifInfo{Width: w, Height: h, HasAlpha: true, BitDepth: 10}
+	if info != want {
+		t.Fatalf("ProbeReader = %+v, want %+v", info, want)
+	}
+}
+
+func TestEncodeNRGBAContextAndCancel(t *testing.T) {
+	initTestLib(t)
+
+	const w, h = 32, 32
+	img := makeTestNRGBA(w, h, true)
+	opts := DefaultEncodeOptions()
+	opts.Speed = 10
+	opts.Threads = 1
+	opts.BitDepth = BitDepthEight
+
+	avifData, err := EncodeNRGBAContext(context.Background(), img, opts)
+	if err != nil {
+		t.Fatalf("EncodeNRGBAContext: %v", err)
+	}
+	assertProbe(t, avifData, AvifInfo{Width: w, Height: h, HasAlpha: true, BitDepth: 8})
+
+	// Pre-canceled context returns context.Canceled immediately.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := EncodeNRGBAContext(ctx, img, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("EncodeNRGBAContext(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := EncodeRgbaAsync(ctx, w, h, img.Pix, opts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("EncodeRgbaAsync(canceled) = %v, want context.Canceled", err)
+	}
+}
+
+func TestEncodeAndProbeErrors(t *testing.T) {
+	initTestLib(t)
 
 	opts := DefaultEncodeOptions()
 	opts.Speed = 10
@@ -137,6 +238,11 @@ func TestEncodeErrors(t *testing.T) {
 	_, err = EncodeRgb(32, 0, nil, opts)
 	if !errors.As(err, &dimErr) || dimErr.Width != 32 || dimErr.Height != 0 {
 		t.Fatalf("expected Av1ErrorInvalidDimensions{32, 0}, got %T (%v)", err, err)
+	}
+
+	_, err = EncodeNRGBA(nil, opts)
+	if !errors.As(err, &dimErr) || dimErr.Width != 0 || dimErr.Height != 0 {
+		t.Fatalf("expected Av1ErrorInvalidDimensions{0, 0}, got %T (%v)", err, err)
 	}
 
 	// Buffer too small.
@@ -158,5 +264,14 @@ func TestEncodeErrors(t *testing.T) {
 	var encErr Av1ErrorEncode
 	if !errors.As(err, &encErr) {
 		t.Fatalf("expected Av1ErrorEncode, got %T (%v)", err, err)
+	}
+
+	// Invalid AVIF inputs return Av1ErrorInvalidAvif.
+	var avifErr Av1ErrorInvalidAvif
+	if _, err := Probe(nil); !errors.As(err, &avifErr) {
+		t.Fatalf("Probe(nil): expected Av1ErrorInvalidAvif, got %T (%v)", err, err)
+	}
+	if _, err := Probe([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")); !errors.As(err, &avifErr) {
+		t.Fatalf("Probe(PNG): expected Av1ErrorInvalidAvif, got %T (%v)", err, err)
 	}
 }

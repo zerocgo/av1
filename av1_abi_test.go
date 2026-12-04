@@ -5,6 +5,7 @@ package av1
 import (
 	"os"
 	"testing"
+	"unsafe"
 
 	scarf "github.com/ekesti/scarf/runtime"
 )
@@ -26,5 +27,21 @@ func TestGeneratedABIContract(t *testing.T) {
 	}
 	if info.SchemaHash != ExpectedSchemaHash {
 		t.Fatalf("schema hash = 0x%016x, want 0x%016x", info.SchemaHash, ExpectedSchemaHash)
+	}
+
+	layouts := lib.PodLayouts()
+	if len(layouts) != 1 {
+		t.Fatalf("pod layout count = %d, want 1", len(layouts))
+	}
+	{
+		var v AvifInfo
+		if err := scarf.VerifyPodLayout(layouts[0], "AvifInfo", unsafe.Sizeof(v), unsafe.Alignof(v), []scarf.ExpectedFieldOffset{
+			{Name: "width", Offset: unsafe.Offsetof(v.Width)},
+			{Name: "height", Offset: unsafe.Offsetof(v.Height)},
+			{Name: "has_alpha", Offset: unsafe.Offsetof(v.HasAlpha)},
+			{Name: "bit_depth", Offset: unsafe.Offsetof(v.BitDepth)},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
