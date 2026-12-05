@@ -58,6 +58,16 @@ info, err := av1.ProbeReader(bytes.NewReader(avifBytes))
 
 For zero-copy encoding directly from raw pixel buffers, call `av1.EncodeRgba`, `av1.EncodeRgb`, `av1.EncodeRgbaAsync`, or `av1.EncodeRgbAsync` to receive a `*scarf.OwnedBytes` view backed by Rust memory.
 
+#### Benchmarks
+
+Measured on Linux `amd64` (Ryzen 7 PRO 8840HS, Go 1.27.3 `CGO_ENABLED=0`, 256x256 8-bit RGBA image, `Quality: 80`, release `cdylib` with `lto = "fat"`, reproducible via `just bench`):
+
+| Workload | Time/op | Go Heap Allocs |
+| --- | ---: | ---: |
+| `EncodeRgba` 256x256 (`Speed: 10`) | `11.5 ms` | `169 B` (`4 allocs`) |
+| `EncodeRgba` 256x256 (`Speed: 6`) | `63.7 ms` | `385 B` (`4 allocs`) |
+| `Probe` AVIF header | `253 ns` | `0 B` (`0 allocs`) |
+
 ### License
 
 [MIT](LICENSE). Made by [Ray](https://github.com/so1ve) & [Ekesti Labs](https://github.com/ekesti) with ♥️
