@@ -56,7 +56,7 @@ if err != nil {
 info, err := av1.ProbeReader(bytes.NewReader(avifBytes))
 ```
 
-For zero-copy encoding directly from raw pixel buffers, call `av1.EncodeRgba`, `av1.EncodeRgb`, `av1.EncodeRgbaAsync`, or `av1.EncodeRgbAsync` to receive a `*runtime.OwnedBytes` view backed by Rust memory.
+For zero-copy encoding directly from raw pixel buffers, call `av1.EncodeRgba`, `av1.EncodeRgb`, `av1.EncodeRgbaAsync`, or `av1.EncodeRgbAsync` to receive a `*scarf.OwnedBytes` view backed by Rust memory.
 
 ### License
 

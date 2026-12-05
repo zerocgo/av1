@@ -14,7 +14,7 @@ license = "MIT"
 [workspace.dependencies]
 ravif = { version = "0.13", default-features = false, features = ["threading"] }
 rgb = "0.8"
-scarf = { git = "https://github.com/ekesti/scarf", rev = "2dcade6" }
+scarf = { git = "https://github.com/ekesti/scarf", rev = "f65b122" }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
